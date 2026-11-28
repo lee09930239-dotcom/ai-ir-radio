@@ -418,22 +418,57 @@ function doPost(e) {
   } catch (err) { console.error('doPost ' + err); }
   return ContentService.createTextOutput('OK');
 }
-// 地名 → 經緯度（Open-Meteo 地名搜尋，免費）。中文找不到就翻成英文再找一次
+// 地名 → 經緯度（Open-Meteo 地名搜尋，免費）
+// 同名地方很多（福岡、中央區…），所以一次拿 10 筆，先看國家、再挑人口最多的；
+// 「福岡市中央區」這種會先找到城市，再找城市附近的區
+const JP_HINT = /日本|[県縣]|[぀-ヿ]|東京|大阪|京都|福岡|北海道|沖[縄繩]|名古屋|[横橫][浜濱]|神戶|神戸|札幌|仙台|廣島|広島|熊本|鹿兒島|鹿児島|長崎|大分|宮崎|佐賀|小倉|博多|奈良|千葉|埼玉|神奈川/;
+const TW_HINT = /台灣|臺灣|[台臺]北|新北|桃園|[台臺]中|[台臺]南|高雄|基隆|新竹|嘉義|宜蘭|花蓮|[台臺]東|屏東|苗栗|彰化|南投|雲林|澎湖|金門|馬祖|北投|士林|淡水/;
 function geocode(q) {
-  const find = name => {
-    try {
-      const r = UrlFetchApp.fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&language=zh&format=json&name=' + encodeURIComponent(name), { muteHttpExceptions: true });
-      const x = r.getResponseCode() === 200 ? (JSON.parse(r.getContentText()).results || [])[0] : null;
-      return x ? { name: q, lat: x.latitude, lon: x.longitude, where: [x.country, x.admin1].filter(Boolean).join('・') } : null;
-    } catch (e) { console.warn('geocode ' + e); return null; }
+  const cc = JP_HINT.test(q) ? 'JP' : TW_HINT.test(q) ? 'TW' : '';
+  const toJa = t => t.replace(/[縣區廣濱櫻澤邊鹽豐驛]/g, ch => ({ 縣: '県', 區: '区', 廣: '広', 濱: '浜', 櫻: '桜', 澤: '沢', 邊: '辺', 鹽: '塩', 豐: '豊', 驛: '駅' })[ch]);
+  const search = name => {
+    const out = [];
+    [name, cc === 'JP' ? toJa(name) : null].filter((v, i, a) => v && a.indexOf(v) === i).forEach(n => {
+      try {
+        const r = UrlFetchApp.fetch('https://geocoding-api.open-meteo.com/v1/search?count=10&language=zh&format=json&name=' + encodeURIComponent(n), { muteHttpExceptions: true });
+        if (r.getResponseCode() === 200) (JSON.parse(r.getContentText()).results || []).forEach(x => out.push(x));
+        else console.warn('geocode HTTP ' + r.getResponseCode());
+      } catch (e) { console.warn('geocode ' + e); }
+    });
+    return out;
   };
-  // 例：「台北市北投區」→ 台北市北投區、北投區、北投
-  const last = q.replace(/^.+?[市縣県都府](?=.{2,})/, ''), names = [];
-  [q, last, last.replace(/(市|區|区|縣|県|府|都|町)$/, '')].forEach(n => { if (n.length >= 2 && names.indexOf(n) < 0) names.push(n); });
-  for (const n of names) { const g = find(n); if (g) return g; }
-  for (const n of names.slice(-1)) {
-    try { const en = LanguageApp.translate(n, '', 'en').replace(/ (City|District|Prefecture|Ward)$/i, ''); if (en && en !== n) { const g = find(en); if (g) return g; } } catch (e) {}
+  const best = (list, near) => {
+    let l = list.filter(x => !cc || x.country_code === cc);
+    if (near) l = l.filter(x => dist(x, near) < 40);
+    l.sort((a, b) => (b.population || 0) - (a.population || 0));
+    return l[0] || null;
+  };
+  const dist = (a, b) => Math.hypot(a.latitude - b.latitude, (a.longitude - b.longitude) * Math.cos(a.latitude * Math.PI / 180)) * 111;
+  const done = x => {
+    let where = [x.country, x.admin1, x.admin2].filter((v, i, a) => v && a.indexOf(v) === i).join('・');
+    try { where = LanguageApp.translate(where, 'zh-CN', 'zh-TW') || where; } catch (e) {}   // 簡體 → 繁體
+    return { name: q, lat: x.latitude, lon: x.longitude, where };
+  };
+  // 去掉國名、空白，切成「縣/市/區」幾段：日本 福岡縣福岡市中央區 → 福岡縣／福岡市／中央區
+  const n0 = q.replace(/日本|台灣|臺灣|台湾|Japan|Taiwan/gi, '').replace(/\s+/g, '');
+  const parts = n0.match(/.+?(?:[都道府県縣州省]|市(?!場)|[区區郡町村鄉鎮]|$)/g) || [n0];
+  const strip = t => t.replace(/(市|區|区|縣|県|府|都|町|鄉|鎮)$/, '');
+  let x = best(search(n0));
+  if (x) return done(x);
+  // 先找城市（最後一個「市」那段，沒有就第一段），再找城市附近的區
+  const cityPart = parts.filter(p => /市$/.test(p)).pop() || parts[0];
+  const city = best(search(cityPart)) || best(search(strip(cityPart)));
+  const last = parts[parts.length - 1];
+  if (city && last !== cityPart) {
+    const sub = best(search(last), city) || best(search(strip(last)), city);
+    return done(sub || city);
   }
+  if (city) return done(city);
+  for (const n of [last, strip(last)]) { if (n.length >= 2 && (x = best(search(n)))) return done(x); }
+  try {   // 最後：翻成英文再找
+    const en = LanguageApp.translate(strip(last), '', 'en').replace(/ (City|District|Prefecture|Ward)$/i, '');
+    if (en && (x = best(search(en)))) return done(x);
+  } catch (e) {}
   return null;
 }
 function placeName(addr, title) {
