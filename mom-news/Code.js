@@ -327,9 +327,16 @@ function gemini(model, prompt, useSearch, plain) {
   const t0 = Date.now();
   console.log('呼叫 ' + model + (useSearch ? '（搜尋）' : '') + '…');
   try {
-    const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
-      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-      headers: { 'x-goog-api-key': prop('GEMINI_KEY') }, payload: JSON.stringify(body) });
+    // GEMINI_KEY 可用逗號分隔放好幾把；一把額度用完（429）或被拒（401/403）就換下一把
+    const keys = String(prop('GEMINI_KEY') || '').split(/[,\s]+/).filter(k => k);
+    let r = null;
+    for (const key of keys) {
+      r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
+        method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+        headers: { 'x-goog-api-key': key }, payload: JSON.stringify(body) });
+      if ([429, 401, 403].indexOf(r.getResponseCode()) < 0) break;
+    }
+    if (!r) { console.warn('未設定 GEMINI_KEY'); return null; }
     LAST_GEMINI_CODE = r.getResponseCode();
     if (r.getResponseCode() === 400 && !plain) { console.log(model + ' 不支援少想模式，改一般模式'); return gemini(model, prompt, useSearch, true); }
     if (r.getResponseCode() !== 200) { console.warn('Gemini ' + model + (useSearch ? ' 搜尋' : '') + ' HTTP ' + r.getResponseCode() + ' ' + r.getContentText().slice(0, 300)); return null; }
