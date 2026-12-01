@@ -507,15 +507,15 @@ function fmt(t, f) { return Utilities.formatDate(new Date(t), CFG.TZ, f); }
 const WMO = { 0: '晴天', 1: '晴時多雲', 2: '多雲', 3: '陰天', 45: '有霧', 48: '有霧', 51: '毛毛雨', 53: '毛毛雨', 55: '毛毛雨',
   61: '小雨', 63: '中雨', 65: '大雨', 66: '凍雨', 67: '凍雨', 71: '小雪', 73: '中雪', 75: '大雪', 80: '陣雨', 81: '陣雨', 82: '大陣雨',
   95: '雷雨', 96: '雷雨', 99: '強烈雷雨' };
-// 天氣：Open-Meteo → 失敗重試一次 → 改用 wttr.in → 再不行用今天稍早（準備時）存下來的
+// 天氣：Open-Meteo → 失敗重試一次 → 改用 wttr.in → 挪威氣象局 MET → 再不行用今天稍早（準備時）存下來的
 function weather(w) {
   const key = 'WX_' + Number(w.lat).toFixed(2) + ',' + Number(w.lon).toFixed(2), today = todayStr();
   const skip = prop('OM_BLOCKED') === today;   // Open-Meteo 今天額度已用完就不再試，直接用 wttr.in
-  const got = (!skip && (openMeteo(w) || (prop('OM_BLOCKED') !== today && (Utilities.sleep(2000), openMeteo(w))))) || wttr(w);
+  const got = (!skip && (openMeteo(w) || (prop('OM_BLOCKED') !== today && (Utilities.sleep(2000), openMeteo(w))))) || wttr(w) || metNo(w);
   if (got) { jset(key, { d: today, w: got }); return got; }
   const c = jget(key, null);
   if (c && c.d === today) { console.warn('天氣即時抓不到，用今天稍早存的'); return c.w; }
-  console.error('天氣三個來源都失敗：' + (w.name || key));
+  console.error('天氣所有來源都失敗：' + (w.name || key));
   return null;
 }
 function openMeteo(w) {
@@ -547,6 +547,28 @@ function wttr(w) {
       rain: Math.max.apply(null, hs.map(h => Number(h.chanceofrain) || 0).concat([0])), uv: Number(day.uvIndex) || 0 };
   } catch (e) { console.warn('wttr ' + e); return null; }
 }
+// 第三個來源：挪威氣象局（免費、不用金鑰，要帶自己的 User-Agent）
+const MET_SYM = { clearsky: '晴天', fair: '晴時多雲', partlycloudy: '多雲時晴', cloudy: '陰天', fog: '有霧', lightrain: '小雨', rain: '中雨', heavyrain: '大雨',
+  lightrainshowers: '陣雨', rainshowers: '陣雨', heavyrainshowers: '大陣雨', lightsleet: '雨夾雪', sleet: '雨夾雪', lightsnow: '小雪', snow: '中雪', heavysnow: '大雪' };
+function metNo(w) {
+  try {
+    const r = UrlFetchApp.fetch('https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=' + Number(w.lat).toFixed(3) + '&lon=' + Number(w.lon).toFixed(3),
+      { muteHttpExceptions: true, headers: { 'User-Agent': 'mom-news-line-bot/1.0 github.com/lee09930239-dotcom/ai-ir-radio' } });
+    if (r.getResponseCode() !== 200) { console.warn('MET HTTP ' + r.getResponseCode()); return null; }
+    const today = todayStr(), ts = JSON.parse(r.getContentText()).properties.timeseries
+      .filter(t => Utilities.formatDate(new Date(t.time), CFG.TZ, 'yyyy-MM-dd') === today);
+    if (!ts.length) return null;
+    const det = t => t.data.instant.details, nx = t => t.data.next_1_hours || t.data.next_6_hours || {};
+    const temps = ts.map(t => det(t).air_temperature).filter(x => x != null);
+    if (!temps.length) return null;
+    const noon = ts.find(t => Number(Utilities.formatDate(new Date(t.time), CFG.TZ, 'H')) >= 12) || ts[0];
+    const sym = String(((nx(noon).summary) || {}).symbol_code || '').replace(/_(day|night|polartwilight)$/, '').replace(/andthunder$/, '');
+    return { code: null, desc: MET_SYM[sym] || '', max: Math.round(Math.max.apply(null, temps)), min: Math.round(Math.min.apply(null, temps)),
+      feel: Math.round(Math.min.apply(null, temps)),
+      rain: Math.round(Math.max.apply(null, ts.map(t => ((nx(t).details) || {}).probability_of_precipitation || 0).concat([0]))),
+      uv: Math.round(Math.max.apply(null, ts.map(t => det(t).ultraviolet_index_clear_sky || 0).concat([0]))) };
+  } catch (e) { console.warn('MET ' + e); return null; }
+}
 // 準備時先把每個人的天氣抓一次存著，推播時抓不到還有備份
 function prefetchWeather() {
   const seen = {};
@@ -563,7 +585,15 @@ function clothing(w) {
 function weatherBubble(loc) {
   loc = loc || CFG.WEATHER;
   const w = weather(loc);
-  if (!w) return null;
+  if (!w) {   // 所有天氣來源都失敗：還是放一張卡（不讓天氣默默消失），附連結讓人自己點開看
+    if (prop('WX_FAIL_MAIL') !== todayStr()) { setProp('WX_FAIL_MAIL', todayStr()); alertMail('今天天氣抓不到（Open-Meteo、wttr.in、MET 都失敗），已改放「點這裡看天氣」卡片。'); }
+    return { type: 'bubble', size: 'giga', body: { type: 'box', layout: 'vertical', paddingAll: '20px', contents: [
+      { type: 'text', text: '今日天氣・' + loc.name, size: 'md', color: '#666666' },
+      { type: 'text', text: '天氣資料暫時抓不到 🙏', size: 'xxl', weight: 'bold', wrap: true, color: '#111111', margin: 'md' },
+      { type: 'text', text: '請按下面的按鈕看今天的天氣。', size: 'xl', wrap: true, color: '#333333', margin: 'lg' }] },
+      footer: { type: 'box', layout: 'vertical', contents: [{ type: 'button', style: 'primary', height: 'md',
+        action: { type: 'uri', label: '看今天天氣', uri: 'https://www.google.com/search?q=' + encodeURIComponent(loc.name + ' 天氣') } }] } };
+  }
   const desc = w.desc || WMO[w.code] || '';
   const row = (k, v) => ({ type: 'box', layout: 'horizontal', margin: 'md', contents: [
     { type: 'text', text: k, size: 'xl', color: '#666666', flex: 3 }, { type: 'text', text: v, size: 'xl', weight: 'bold', color: '#111111', flex: 5, wrap: true }] });
