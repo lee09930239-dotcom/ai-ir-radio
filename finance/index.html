@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>財務平台</title>
+<meta name="apple-mobile-web-app-title" content="財務平台">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="robots" content="noindex">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-512.png">
+<meta name="theme-color" content="#0b5d63">
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b5d63;color:#fff;font:16px -apple-system,"Hiragino Sans",sans-serif;text-align:center}
+img{width:96px;height:96px;border-radius:22px}
+a{color:#fff;display:inline-block;margin-top:16px;padding:12px 20px;border:1px solid rgba(255,255,255,.6);border-radius:12px;text-decoration:none}
+</style>
+</head>
+<body>
+<main>
+  <img src="icon-512.png" alt="">
+  <p id="t">在 Safari：分享 → 加入主畫面</p>
+  <a id="go" href="https://script.google.com/macros/s/AKfycbyqi0Ixk5e0SA7epPikahadRPw8bUTyhGmdz5S1OLmXWm7C5DuGS0jDZL2ZFZIEU4jVhA/exec">打開財務平台</a>
+</main>
+<script>
+// 從主畫面圖示打開才自動跳轉；在 Safari 裡停在這頁，方便「加入主畫面」
+if (window.navigator.standalone || matchMedia('(display-mode: standalone)').matches) {
+  document.getElementById('t').textContent = '開啟財務平台中…';
+  location.replace(document.getElementById('go').href);
+}
+</script>
+</body>
+</html>
