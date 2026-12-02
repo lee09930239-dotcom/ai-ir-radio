@@ -19,12 +19,15 @@ a{color:#fff;display:inline-block;margin-top:16px;padding:12px 20px;border:1px s
 <body>
 <main>
   <img src="icon-512.png" alt="">
-  <p>開啟財務平台中…</p>
-  <a id="go" href="https://script.google.com/macros/s/AKfycbyqi0Ixk5e0SA7epPikahadRPw8bUTyhGmdz5S1OLmXWm7C5DuGS0jDZL2ZFZIEU4jVhA/exec">沒有自動跳轉就點這裡</a>
+  <p id="t">在 Safari：分享 → 加入主畫面</p>
+  <a id="go" href="https://script.google.com/macros/s/AKfycbyqi0Ixk5e0SA7epPikahadRPw8bUTyhGmdz5S1OLmXWm7C5DuGS0jDZL2ZFZIEU4jVhA/exec">打開財務平台</a>
 </main>
 <script>
-// 加到主畫面時要先停在這頁讓 Safari 抓圖示，所以第一次打開（從 Safari 分享前）延遲 2.5 秒才跳轉
-setTimeout(function(){location.replace(document.getElementById('go').href);},2500);
+// 從主畫面圖示打開才自動跳轉；在 Safari 裡停在這頁，方便「加入主畫面」
+if (window.navigator.standalone || matchMedia('(display-mode: standalone)').matches) {
+  document.getElementById('t').textContent = '開啟財務平台中…';
+  location.replace(document.getElementById('go').href);
+}
 </script>
 </body>
 </html>
