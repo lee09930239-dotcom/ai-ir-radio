@@ -28,7 +28,7 @@ for (const f of files) {
   } else if (ext === '.json' || ext === '.webmanifest') {
     try { JSON.parse(src); } catch (e) { errs.push(`${f}：JSON 格式錯誤 ${e.message}`); }
   } else if (ext === '.py') {
-    try { execSync(`python3 -m py_compile "${f}"`, { stdio: 'pipe' }); }
+    try { execSync(`python3 -c "import sys; compile(open(sys.argv[1], encoding='utf-8').read(), sys.argv[1], 'exec')" "${f}"`, { stdio: 'pipe' }); }
     catch (e) { errs.push(`${f}：${String(e.stderr).trim().split('\n').slice(-2).join(' ')}`); }
   } else if (ext === '.ps1') {
     if (/[^\x00-\x7f]/.test(src)) errs.push(`${f}：有非 ASCII 字元（Windows PowerShell 5.1 會亂碼）`);
